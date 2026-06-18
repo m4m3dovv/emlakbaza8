@@ -1,0 +1,86 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: makler_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${DB_USER:-makler}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-makler123}
+      POSTGRES_DB: ${DB_NAME:-makler_crm}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-makler} -d ${DB_NAME:-makler_crm}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: makler_redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  bot:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.bot
+    container_name: makler_bot
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      # Extra safety for DB vars (in case .env is missing)
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-makler}
+      DB_PASSWORD: ${DB_PASSWORD:-makler123}
+      DB_NAME: ${DB_NAME:-makler_crm}
+    volumes:
+      - ./media:/app/media
+      - ./logs:/app/logs
+    command: python -m bot.main
+
+  admin:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.admin
+    container_name: makler_admin
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - .env
+    environment:
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
+      DB_USER: ${DB_USER:-makler}
+      DB_PASSWORD: ${DB_PASSWORD:-makler123}
+      DB_NAME: ${DB_NAME:-makler_crm}
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./media:/app/media
+    command: uvicorn admin.main:app --host 0.0.0.0 --port 8000 --reload
+
+volumes:
+  postgres_data:
+  redis_data:
